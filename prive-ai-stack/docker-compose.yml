@@ -1,0 +1,73 @@
+# Privé Assistant — local AI stack
+#
+# Open WebUI is the front end. The model backend and the voice layer are both
+# pluggable; see .env.example for the switches.
+#
+#   ./stack up        start everything
+#   ./stack doctor    check every moving part
+name: prive-ai
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:${OPEN_WEBUI_TAG:-main}
+    container_name: open-webui
+    restart: unless-stopped
+
+    ports:
+      - "${OPEN_WEBUI_PORT:-3000}:8080"
+
+    # Lets the container reach services running natively on the Mac,
+    # which is how Ollama gets Metal/GPU acceleration. Docker Desktop on
+    # macOS cannot pass the GPU into a container, so an Ollama running
+    # *inside* Docker here would be CPU-only and much slower.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    environment:
+      # --- identity & access ---------------------------------------------
+      WEBUI_NAME: ${WEBUI_NAME:-Privé Assistant}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?run ./stack init to generate one}
+      ENABLE_SIGNUP: ${ENABLE_SIGNUP:-false}
+
+      # --- model backends -------------------------------------------------
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE_URL: ${OPENAI_API_BASE_URL:-https://api.openai.com/v1}
+
+      # --- voice out (TTS) -------------------------------------------------
+      # AUDIO_TTS_ENGINE: openai | mistral | elevenlabs | azure | transformers
+      AUDIO_TTS_ENGINE: ${AUDIO_TTS_ENGINE:-elevenlabs}
+      AUDIO_TTS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      AUDIO_TTS_VOICE: ${ELEVENLABS_VOICE_ID:-}
+      AUDIO_TTS_MODEL: ${ELEVENLABS_MODEL:-eleven_multilingual_v2}
+      AUDIO_TTS_SPLIT_ON: ${AUDIO_TTS_SPLIT_ON:-punctuation}
+
+      # --- voice in (STT) --------------------------------------------------
+      # Empty AUDIO_STT_ENGINE = local faster-whisper, no API key, no per-word cost.
+      AUDIO_STT_ENGINE: ${AUDIO_STT_ENGINE:-}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      WHISPER_VAD_FILTER: ${WHISPER_VAD_FILTER:-true}
+
+    volumes:
+      - open-webui:/app/backend/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  open-webui:
+    # Pinned to the bare name so this adopts the volume created by the
+    # standard `docker run -v open-webui:...` command instead of starting
+    # empty as `prive-ai_open-webui`. Existing chats survive the move.
+    name: open-webui
