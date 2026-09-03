@@ -160,6 +160,7 @@
 !/bin/brew
 
 # Unignore our configuration/completions/documentation.
+!/.claude
 !/.devcontainer
 !/.github
 !/completions
