@@ -1,0 +1,6 @@
+# Live credentials and local state - never commit these.
+.env
+scripts/.env
+scripts/.venv/
+__pycache__/
+*.pyc
