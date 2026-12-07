@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Privé Assistant stack control. Run `./stack` for the command list.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+readonly VOLUME=open-webui
+readonly BACKUP_DIR=backups
+
+c_red()   { printf '\033[31m%s\033[0m\n' "$*"; }
+c_green() { printf '\033[32m%s\033[0m\n' "$*"; }
+c_dim()   { printf '\033[2m%s\033[0m\n' "$*"; }
+
+need_env() {
+  [[ -f .env ]] || { c_red "No .env — run: cp .env.example .env && ./stack init"; exit 1; }
+}
+
+# Read a key from .env without sourcing it (values may contain spaces or quotes).
+env_get() { [[ -f .env ]] && sed -n "s/^$1=//p" .env | tail -1 || true; }
+
+port() { local p; p=$(env_get OPEN_WEBUI_PORT); echo "${p:-3000}"; }
+
+cmd_init() {
+  [[ -f .env ]] || cp .env.example .env
+  if [[ -z "$(env_get WEBUI_SECRET_KEY)" ]]; then
+    local key; key=$(openssl rand -hex 32)
+    # macOS and GNU sed disagree on -i, so rewrite through a temp file.
+    awk -v k="$key" '/^WEBUI_SECRET_KEY=/{print "WEBUI_SECRET_KEY=" k; next} {print}' \
+      .env > .env.tmp && mv .env.tmp .env
+    c_green "Generated WEBUI_SECRET_KEY."
+  else
+    c_dim "WEBUI_SECRET_KEY already set — left alone."
+  fi
+  echo "Next: put ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env, then ./stack up"
+}
+
+cmd_up() {
+  need_env
+  docker compose up -d
+  echo
+  c_green "Open WebUI → http://localhost:$(port)"
+  c_dim "First boot pulls the Whisper model; give it a minute."
+}
+
+cmd_down()   { docker compose down; }
+cmd_logs()   { docker compose logs -f --tail=100 "$@"; }
+cmd_status() { docker compose ps; }
+
+cmd_update() {
+  need_env
+  cmd_backup
+  docker compose pull
+  docker compose up -d
+  c_green "Updated. Rollback: ./stack restore <backup-file>"
+}
+
+cmd_backup() {
+  mkdir -p "$BACKUP_DIR"
+  local name="open-webui-$(date +%Y%m%d-%H%M%S).tar.gz"
+  docker run --rm -v "$VOLUME:/data:ro" -v "$PWD/$BACKUP_DIR:/out" \
+    alpine tar czf "/out/$name" -C /data .
+  c_green "Backed up → $BACKUP_DIR/$name"
+}
+
+cmd_restore() {
+  local file="${1:-}"
+  [[ -n "$file" && -f "$file" ]] || { c_red "Usage: ./stack restore backups/<file>.tar.gz"; exit 1; }
+  c_red "This overwrites everything in the '$VOLUME' volume — all chats, users, settings."
+  read -r -p "Type the volume name to confirm: " reply
+  [[ "$reply" == "$VOLUME" ]] || { echo "Aborted."; exit 1; }
+  docker compose down
+  docker run --rm -v "$VOLUME:/data" -v "$PWD/$(dirname "$file"):/in" \
+    alpine sh -c "find /data -mindepth 1 -delete; tar xzf '/in/$(basename "$file")' -C /data"
+  docker compose up -d
+  c_green "Restored from $file"
+}
+
+cmd_doctor() {
+  local fail=0
+  probe() { # probe <label> <command...>
+    local label="$1"; shift
+    if "$@" >/dev/null 2>&1; then c_green "  ok    $label"
+    else c_red "  FAIL  $label"; fail=1; fi
+  }
+
+  echo "Privé Assistant — preflight"
+  echo
+  echo "Host:"
+  probe "Docker daemon is running" docker info
+  if [[ ! -f .env ]]; then
+    c_red "  FAIL  .env exists"
+    echo; c_red "Stopped: no .env. Run ./stack init"; exit 1
+  fi
+  c_green "  ok    .env exists"
+  probe "WEBUI_SECRET_KEY is set" test -n "$(env_get WEBUI_SECRET_KEY)"
+
+  echo
+  echo "Model backend:"
+  local ollama_url host_url
+  ollama_url=$(env_get OLLAMA_BASE_URL)
+  # The container reaches Ollama via host.docker.internal; from the host it is localhost.
+  host_url="${ollama_url/host.docker.internal/localhost}"
+  if curl -fsS --max-time 3 "$host_url/api/tags" >/dev/null 2>&1; then
+    c_green "  ok    Ollama reachable at $host_url"
+    local n
+    n=$(curl -fsS "$host_url/api/tags" | grep -o '"name"' | wc -l | tr -d ' ')
+    if [[ "$n" == "0" ]]; then
+      c_red "  warn  Ollama has no models pulled — run: ollama pull llama3.2"
+    else
+      c_dim "        $n model(s) installed"
+    fi
+  else
+    c_red "  FAIL  Ollama not reachable at $host_url — run: brew services start ollama"
+    fail=1
+  fi
+
+  echo
+  echo "Voice:"
+  local key voice
+  key=$(env_get ELEVENLABS_API_KEY)
+  voice=$(env_get ELEVENLABS_VOICE_ID)
+  if [[ -z "$key" ]]; then
+    c_red "  FAIL  ELEVENLABS_API_KEY is empty"; fail=1
+  elif curl -fsS --max-time 5 -H "xi-api-key: $key" https://api.elevenlabs.io/v1/user >/dev/null 2>&1; then
+    c_green "  ok    ElevenLabs API key accepted"
+  else
+    c_red "  FAIL  ElevenLabs rejected the API key"; fail=1
+  fi
+  if [[ -z "$voice" ]]; then
+    c_red "  warn  ELEVENLABS_VOICE_ID is empty — TTS falls back to a default voice"
+  elif [[ -n "$key" ]] && curl -fsS --max-time 5 -H "xi-api-key: $key" \
+        "https://api.elevenlabs.io/v1/voices/$voice" >/dev/null 2>&1; then
+    c_green "  ok    voice ID $voice resolves"
+  else
+    c_red "  warn  voice ID '$voice' did not resolve — is that the ID rather than the name?"
+  fi
+
+  echo
+  echo "Front end:"
+  if curl -fsS --max-time 3 "http://localhost:$(port)/health" >/dev/null 2>&1; then
+    c_green "  ok    Open WebUI answering on :$(port)"
+  else
+    c_red "  FAIL  nothing healthy on :$(port) — run: ./stack up"; fail=1
+  fi
+
+  echo
+  echo "Data:"
+  if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
+    c_green "  ok    volume '$VOLUME' exists"
+  else
+    c_red "  warn  volume '$VOLUME' not created yet (the first ./stack up makes it)"
+  fi
+  local newest
+  newest=$(ls -t "$BACKUP_DIR"/*.tar.gz 2>/dev/null | head -1 || true)
+  if [[ -n "$newest" ]]; then
+    c_dim "        last backup: $newest"
+  else
+    c_red "  warn  no backups yet — run: ./stack backup"
+  fi
+
+  echo
+  if (( fail == 0 )); then
+    c_green "All critical checks passed."
+  else
+    c_red "Some checks failed (see FAIL above)."; exit 1
+  fi
+}
+
+case "${1:-}" in
+  init)    shift; cmd_init "$@" ;;
+  up)      shift; cmd_up "$@" ;;
+  down)    shift; cmd_down "$@" ;;
+  logs)    shift; cmd_logs "$@" ;;
+  status)  shift; cmd_status "$@" ;;
+  update)  shift; cmd_update "$@" ;;
+  backup)  shift; cmd_backup "$@" ;;
+  restore) shift; cmd_restore "$@" ;;
+  doctor)  shift; cmd_doctor "$@" ;;
+  *)
+    cat <<'USAGE'
+Privé Assistant stack
+
+  ./stack init             create .env and generate a session key
+  ./stack up               start the stack
+  ./stack down             stop it (data is kept)
+  ./stack status           what is running
+  ./stack logs [service]   follow logs
+  ./stack doctor           check every wire, end to end
+  ./stack backup           snapshot chats/settings to ./backups
+  ./stack restore <file>   roll back to a snapshot
+  ./stack update           backup, pull latest images, restart
+USAGE
+    ;;
+esac

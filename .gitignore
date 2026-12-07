@@ -7,6 +7,9 @@
 # Unignore the contents of `Library` as that's where our code lives.
 !/Library
 
+# Unignore the Privé Assistant stack (see prive-ai-stack/README.md).
+!/prive-ai-stack
+
 # Ignore files within `Library` (again).
 /Library/Homebrew/.npmignore
 /Library/Homebrew/bin
