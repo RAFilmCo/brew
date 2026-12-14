@@ -1,0 +1,48 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "my assistant",
+      "intents": [
+        { "name": "AMAZON.CancelIntent", "samples": [] },
+        { "name": "AMAZON.HelpIntent", "samples": [] },
+        { "name": "AMAZON.StopIntent", "samples": [] },
+        { "name": "AMAZON.NavigateHomeIntent", "samples": [] },
+        { "name": "AMAZON.FallbackIntent", "samples": [] },
+        {
+          "name": "AskAssistantIntent",
+          "slots": [{ "name": "query", "type": "AMAZON.SearchQuery" }],
+          "samples": [
+            "about {query}",
+            "ask {query}",
+            "answer {query}",
+            "handle {query}",
+            "help me with {query}",
+            "i want to know {query}",
+            "look into {query}",
+            "note that {query}",
+            "remember that {query}",
+            "tell me {query}",
+            "what about {query}",
+            "work out {query}",
+            "the question is {query}"
+          ]
+        },
+        {
+          "name": "BriefingIntent",
+          "slots": [],
+          "samples": [
+            "brief me",
+            "give me my brief",
+            "my briefing",
+            "morning brief",
+            "where do things stand",
+            "what is my status",
+            "catch me up",
+            "run my brief"
+          ]
+        }
+      ],
+      "types": []
+    }
+  }
+}
