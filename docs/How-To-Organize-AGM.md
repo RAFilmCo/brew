@@ -117,7 +117,7 @@ using this quick command:_
 
 **When:** Week 4 of YEAR :date: `2024-01-22`
 
-* [ ] PLC: Open voting for PLC, PL, and Governance changes.
+* [ ] PLC: Open voting for PLC, PL and Governance changes.
 * [ ] AC: Solicit agenda items from membership.
 * [ ] LC: Secure a venue and reservation for dinner
 
